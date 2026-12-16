@@ -57,6 +57,8 @@ input[type=range]{width:100%}
   <input id="speed" type="range" min="10" max="120" value="40">
   <label for="size">Grandezza testo: <span id="vZ"></span></label>
   <input id="size" type="range" min="22" max="60" value="34">
+  <label for="gain">Volume voce: <span id="vG"></span></label>
+  <input id="gain" type="range" min="0" max="24" value="15">
   <label for="mic">Microfono</label>
   <select id="mic"></select>
   <label for="camSel">Fotocamera</label>
@@ -66,7 +68,7 @@ input[type=range]{width:100%}
     <button class="go" id="bGo">Vai alla registrazione</button>
   </div>
   <div id="msg"></div>
-  <p class="note">La voce si registra senza i filtri del telefono (niente cancellazione eco, riduzione rumore o volume automatico) e alla qualità più alta che il telefono permette. Tocca il testo per mettere in pausa lo scorrimento; trascinalo per spostarlo.</p>
+  <p class="note">La voce si registra senza i filtri del telefono (niente cancellazione eco, riduzione rumore o volume automatico) e alla qualità più alta che il telefono permette. Il video esce sempre verticale 1080×1920. Regola «Volume voce» guardando la barra a destra mentre parli: deve arrivare sul giallo, mai sul rosso. Tocca il testo per mettere in pausa lo scorrimento; trascinalo per spostarlo.</p>
 </div>
 
 <div class="panel" id="out">
@@ -82,12 +84,12 @@ input[type=range]{width:100%}
 <script>
 {
 const $=id=>document.getElementById(id);
-const S={speed:40,size:34,flip:false,mic:'',facing:'user'};
+const S={speed:40,size:34,flip:false,mic:'',facing:'user',gain:15};
 try{Object.assign(S,JSON.parse(localStorage.tpS||'{}'));$('script').value=localStorage.tpT||''}catch(e){}
-let stream,rec,chunks=[],blob,scrolling=false,y=0,last=0,t0=0,tick,actx,an;
+let stream,rec,chunks=[],blob,scrolling=false,y=0,last=0,t0=0,tick,actx,an,src,gn,dest,cv,cx,vtrack;
 
 const save=()=>{try{localStorage.tpS=JSON.stringify(S);localStorage.tpT=$('script').value}catch(e){}};
-const ui=()=>{$('speed').value=S.speed;$('size').value=S.size;$('vS').textContent=S.speed;$('vZ').textContent=S.size;
+const ui=()=>{$('speed').value=S.speed;$('size').value=S.size;$('vS').textContent=S.speed;$('vZ').textContent=S.size;$('gain').value=S.gain;$('vG').textContent='+'+S.gain+' dB';if(gn)gn.gain.value=Math.pow(10,S.gain/20);
   $('bFlip').textContent='Testo specchiato: '+(S.flip?'sì':'no');$('camSel').value=S.facing;
   $('txt').style.fontSize=S.size+'px';$('txt').classList.toggle('flip',S.flip);$('cam').classList.toggle('mir',S.facing==='user')};
 const fmt=s=>Math.floor(s/60)+':'+String(Math.floor(s%60)).padStart(2,'0');
@@ -97,20 +99,47 @@ async function start(){
   const audio={echoCancellation:false,noiseSuppression:false,autoGainControl:false,channelCount:1,sampleRate:48000};
   if(S.mic)audio.deviceId={exact:S.mic};
   try{
-    stream=await navigator.mediaDevices.getUserMedia({audio,video:{facingMode:S.facing,width:{ideal:1080},height:{ideal:1920},frameRate:{ideal:30}}});
+    stream=await navigator.mediaDevices.getUserMedia({audio,video:{facingMode:S.facing,width:{ideal:1920},height:{ideal:1080},frameRate:{ideal:30}}});
   }catch(e){$('msg').textContent='Non riesco ad aprire fotocamera o microfono: '+e.message+'. Controlla i permessi di Safari.';return false}
   $('cam').srcObject=stream;
   const devs=await navigator.mediaDevices.enumerateDevices();
   $('mic').innerHTML='<option value="">Predefinito</option>'+devs.filter(d=>d.kind==='audioinput').map(d=>`<option value="${d.deviceId.replace(/"/g,'')}">${(d.label||'Microfono').replace(/</g,'')}</option>`).join('');
   $('mic').value=S.mic;
-  meter();
+  audioChain();canvasFeed();
   return true;
 }
-function meter(){
-  try{actx=actx||new (window.AudioContext||window.webkitAudioContext)();an=actx.createAnalyser();an.fftSize=512;
-  actx.createMediaStreamSource(stream).connect(an);const d=new Float32Array(512);
-  const f=()=>{an.getFloatTimeDomainData(d);let p=0;for(const v of d)p=Math.max(p,Math.abs(v));
-    const b=$('meter').firstChild;b.style.height=Math.min(100,p*100)+'%';b.style.background=p>.9?'#e8251a':p>.5?'#fc3':'#4c4';requestAnimationFrame(f)};f()}catch(e){}
+// Voce: prende solo il canale 1 del microfono, alza il volume, limita i picchi e lo mette su tutti e due i canali (niente audio solo a sinistra)
+function audioChain(){
+  actx=actx||new (window.AudioContext||window.webkitAudioContext)();actx.resume&&actx.resume();
+  if(src)try{src.disconnect()}catch(e){}
+  src=actx.createMediaStreamSource(stream);
+  if(!gn){
+    const sp=actx.createChannelSplitter(2);gn=actx.createGain();gn.channelCount=1;gn.channelCountMode='explicit';
+    const lim=actx.createDynamicsCompressor();lim.threshold.value=-6;lim.knee.value=3;lim.ratio.value=20;lim.attack.value=.003;lim.release.value=.25;
+    dest=actx.createMediaStreamDestination();an=actx.createAnalyser();an.fftSize=512;
+    sp.connect(gn,0);gn.connect(lim);lim.connect(dest);lim.connect(an);audioChain.sp=sp;
+    const d=new Float32Array(512);
+    const f=()=>{an.getFloatTimeDomainData(d);let p=0;for(const v of d)p=Math.max(p,Math.abs(v));
+      const b=$('meter').firstChild;b.style.height=Math.min(100,p*100)+'%';b.style.background=p>.9?'#e8251a':p>.5?'#fc3':'#4c4';requestAnimationFrame(f)};f();
+  }
+  src.connect(audioChain.sp);gn.gain.value=Math.pow(10,S.gain/20);
+}
+// Video: disegna la fotocamera su una tela verticale 1080x1920, così il file è sempre in verticale e inquadrato come l'anteprima
+function canvasFeed(){
+  if(cv)return;
+  cv=document.createElement('canvas');cv.width=1080;cv.height=1920;cx=cv.getContext('2d');
+  const v=$('cam');
+  const draw=()=>{
+    const vw=v.videoWidth,vh=v.videoHeight;
+    if(vw&&vh){
+      const rot=vw>vh&&innerHeight>innerWidth; // fotocamera orizzontale con telefono verticale: ruota
+      const w=rot?vh:vw,h=rot?vw:vh,k=Math.max(1080/w,1920/h);
+      cx.save();cx.translate(540,960);if(rot)cx.rotate(Math.PI/2);
+      cx.drawImage(v,-vw*k/2,-vh*k/2,vw*k,vh*k);cx.restore();
+    }
+    requestAnimationFrame(draw)};
+  draw();
+  vtrack=cv.captureStream(30).getVideoTracks()[0];
 }
 function setText(){
   const t=$('script').value.replace(/\s*\/\/\s*/g,'\n\n').replace(/\s*\/\s*/g,'\n').trim();
@@ -127,8 +156,10 @@ async function go(){
   for(const n of[3,2,1]){$('count').textContent=n;await new Promise(r=>setTimeout(r,800))}
   $('count').style.display='none';
   chunks=[];const type=pickType();
-  try{rec=new MediaRecorder(stream,{mimeType:type,audioBitsPerSecond:256000,videoBitsPerSecond:12000000})}
-  catch(e){rec=new MediaRecorder(stream)}
+  actx.resume&&actx.resume();
+  const out=new MediaStream([vtrack,dest.stream.getAudioTracks()[0]]);
+  try{rec=new MediaRecorder(out,{mimeType:type,audioBitsPerSecond:256000,videoBitsPerSecond:12000000})}
+  catch(e){rec=new MediaRecorder(out)}
   rec.ondataavailable=e=>e.data.size&&chunks.push(e.data);
   rec.onstop=done;rec.start(1000);
   $('rec').classList.add('on');$('time').style.display='block';t0=Date.now();
@@ -140,7 +171,7 @@ function done(){
   blob=new Blob(chunks,{type:rec.mimeType||'video/mp4'});
   $('play').src=URL.createObjectURL(blob);
   const a=stream.getAudioTracks()[0].getSettings();
-  $('info').textContent=`${(blob.size/1048576).toFixed(1)} MB · ${fmt((Date.now()-t0)/1000)} · audio ${a.sampleRate||'?'} Hz, filtri telefono: ${a.echoCancellation||a.noiseSuppression||a.autoGainControl?'attivi':'spenti'}`;
+  $('info').textContent=`${(blob.size/1048576).toFixed(1)} MB · ${fmt((Date.now()-t0)/1000)} · audio ${a.sampleRate||'?'} Hz, filtri telefono: ${a.echoCancellation||a.noiseSuppression||a.autoGainControl?'attivi':'spenti'} · volume +${S.gain} dB`;
   $('out').classList.add('show');
 }
 async function share(){
@@ -154,6 +185,7 @@ async function share(){
 
 $('speed').oninput=e=>{S.speed=+e.target.value;ui();save()};
 $('size').oninput=e=>{S.size=+e.target.value;ui();save()};
+$('gain').oninput=e=>{S.gain=+e.target.value;ui();save()};
 $('script').oninput=save;
 $('bFlip').onclick=()=>{S.flip=!S.flip;ui();place();save()};
 $('mic').onchange=e=>{S.mic=e.target.value;save();start()};
