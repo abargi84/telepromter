@@ -35,6 +35,8 @@ input[type=range]{width:100%}
 #out video{width:100%;max-height:55vh;background:#000;border-radius:10px}
 .note{color:#999;font-size:13px;margin-top:10px}
 #msg{color:#fc6;font-size:14px;margin-top:10px}
+#pick{width:100%}
+#txt .cue{display:inline-block;font-size:.55em;color:#fc3;border:1px solid #fc3;border-radius:8px;padding:0 8px;margin:4px 0}
 </style>
 </head>
 <body>
@@ -51,6 +53,8 @@ input[type=range]{width:100%}
 
 <div class="panel show" id="set">
   <h2>Teleprompter</h2>
+  <label for="pick">Script pronti</label>
+  <select id="pick"><option value="">Caricamento…</option></select>
   <label for="script">Script (le barre / e // diventano a capo)</label>
   <textarea id="script" placeholder="Incolla qui lo script del reel"></textarea>
   <label for="speed">Velocità: <span id="vS"></span></label>
@@ -143,7 +147,8 @@ function canvasFeed(){
 }
 function setText(){
   const t=$('script').value.replace(/\s*\/\/\s*/g,'\n\n').replace(/\s*\/\s*/g,'\n').trim();
-  $('txt').textContent=t||'Incolla lo script in “Testo”.';y=0;place();
+  const esc=x=>x.replace(/&/g,'&amp;').replace(/</g,'&lt;');
+  $('txt').innerHTML=t?esc(t).replace(/\[([^\]\n]{1,40})\]\s*/g,'<span class="cue">$1</span>\n'):'Incolla lo script in “Testo”.';y=0;place();
 }
 function place(){$('txt').style.transform=`translateY(${-y}px)`+(S.flip?' scaleX(-1)':'')}
 function loop(ts){if(scrolling){const dt=last?(ts-last)/1000:0;y+=S.speed*dt;place()}last=ts;requestAnimationFrame(loop)}
@@ -200,6 +205,12 @@ let dragY=null,moved=false;
 $('prompt').addEventListener('pointerdown',e=>{dragY=e.clientY;moved=false});
 $('prompt').addEventListener('pointermove',e=>{if(dragY==null)return;const d=dragY-e.clientY;if(Math.abs(d)>3){moved=true;y=Math.max(0,y+d);dragY=e.clientY;place()}});
 $('prompt').addEventListener('pointerup',()=>{if(!moved)scrolling=!scrolling,$('bPause').textContent=scrolling?'Pausa':'Riprendi';dragY=null});
+let lista=[];
+fetch('scripts.json?'+Date.now()).then(r=>r.json()).then(j=>{lista=j.script||[];
+  const gg=d=>new Date(d+'T12:00').toLocaleDateString('it-IT',{weekday:'short',day:'numeric',month:'short'});
+  $('pick').innerHTML='<option value="">'+(lista.length?'Scegli il reel da registrare…':'Nessuno script pronto')+'</option>'+lista.map((x,i)=>`<option value="${i}">${gg(x.data)} · ${x.titolo.replace(/</g,'')} (${x.parola.replace(/</g,'')})</option>`).join('');
+}).catch(()=>{$('pick').innerHTML='<option value="">Script pronti non disponibili: incolla il testo qui sotto</option>'});
+$('pick').onchange=e=>{const x=lista[+e.target.value];if(e.target.value!==''&&x){$('script').value=x.testo;save()}};
 ui();
 }
 </script>
