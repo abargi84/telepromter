@@ -95,6 +95,7 @@ body.land #count{font-size:40vh}
     <button class="go" id="bGo">Vai alla registrazione</button>
   </div>
   <div id="msg"></div>
+  <p class="note" id="ver"></p>
   <p class="note">La voce si registra senza i filtri del telefono (niente cancellazione eco, riduzione rumore o volume automatico) e alla qualità più alta che il telefono permette. Il video esce verticale 1080×1920 per i reel e orizzontale 1920×1080 per YouTube: scegliendo uno script pronto il formato si imposta da solo. Regola «Volume voce» guardando la barra a destra mentre parli: deve arrivare sul giallo, mai sul rosso. Tocca il testo per mettere in pausa lo scorrimento; trascinalo per spostarlo.</p>
 </div>
 
@@ -111,6 +112,7 @@ body.land #count{font-size:40vh}
 
 <script>
 {
+const VER='2027-01-02.2'; // cambiala a ogni modifica di questo file: le app già aperte si aggiornano da sole
 const $=id=>document.getElementById(id);
 const S={speed:40,size:34,flip:false,mic:'',facing:'user',gain:15,fmt:'v',lato:'auto'};
 try{Object.assign(S,JSON.parse(localStorage.tpS||'{}'));$('script').value=localStorage.tpT||''}catch(e){}
@@ -249,10 +251,15 @@ let dragY=null,moved=false;
 $('prompt').addEventListener('pointerdown',e=>{dragY=e.clientY;moved=false});
 $('prompt').addEventListener('pointermove',e=>{if(dragY==null)return;const d=dragY-e.clientY;if(Math.abs(d)>3){moved=true;y=Math.max(0,y+d);dragY=e.clientY;place()}});
 $('prompt').addEventListener('pointerup',()=>{if(!moved)scrolling=!scrolling,$('bPause').textContent=scrolling?'Pausa':'Riprendi';dragY=null});
-let lista=[];
+let lista=[],ultima='';
 // scripts.json = reel (verticali), youtube.json = video YouTube (orizzontali, divisi in parti)
-const leggi=f=>fetch(f+'?'+Date.now()).then(r=>{if(!r.ok)throw 0;return r.json()}).then(j=>j.script||[]).catch(()=>null);
-Promise.all([leggi('scripts.json'),leggi('youtube.json')]).then(([reel,yt])=>{
+const leggi=f=>fetch(f+'?'+Date.now(),{cache:'no-store'}).then(r=>{if(!r.ok)throw 0;return r.json()}).then(j=>j.script||[]).catch(()=>null);
+const libera=()=>$('set').classList.contains('show')&&!$('out').classList.contains('show')&&!busy&&!(rec&&rec.state==='recording');
+const aggiornaLista=()=>Promise.all([leggi('scripts.json'),leggi('youtube.json')]).then(([reel,yt])=>{
+  const ora=JSON.stringify([reel,yt]);
+  if(ora===ultima||(ultima&&(!reel||!yt||!libera())))return;
+  ultima=ora;lista=[];cur=null;$('partBox').style.display='none';
+  $('ver').textContent=`Versione ${VER} · script pronti: ${(yt||[]).length} YouTube, ${(reel||[]).length} reel`;
   if(!reel&&!yt){$('pick').innerHTML='<option value="">Script pronti non disponibili: incolla il testo qui sotto</option>';return}
   const pul=t=>String(t||'').replace(/</g,'');
   const gg=d=>new Date(d+'T12:00').toLocaleDateString('it-IT',{weekday:'short',day:'numeric',month:'short'});
@@ -260,6 +267,17 @@ Promise.all([leggi('scripts.json'),leggi('youtube.json')]).then(([reel,yt])=>{
   const voci=gruppo('YouTube · orizzontale',yt)+gruppo('Reel · verticale',reel);
   $('pick').innerHTML='<option value="">'+(voci?'Scegli lo script da registrare…':'Nessuno script pronto')+'</option>'+voci;
 });
+// Se online c'è una versione nuova l'app si ricarica da sola, ma solo dalla schermata iniziale: mai durante una ripresa o con un video ancora da salvare
+async function aggiornaApp(){
+  try{
+    const t=await (await fetch(location.pathname+'?'+Date.now(),{cache:'no-store'})).text();
+    const m=t.match(/const VER='([^']+)'/);
+    if(m&&m[1]!==VER&&libera()&&new URLSearchParams(location.search).get('v')!==m[1]){save();location.replace(location.pathname+'?v='+encodeURIComponent(m[1]));return}
+  }catch(e){}
+  aggiornaLista();
+}
+aggiornaLista().then(aggiornaApp);
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)aggiornaApp()});
 function formato(f){S.fmt=f;if(stream)canvasFeed();layout();save()}
 function carica(n){cur.n=n;$('part').value=n;$('script').value=n<0?cur.x.parti.map(p=>p.testo).join('\n'):cur.x.parti[n].testo;save()}
 $('pick').onchange=e=>{
