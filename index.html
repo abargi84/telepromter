@@ -37,6 +37,24 @@ input[type=range]{width:100%}
 #msg{color:#fc6;font-size:14px;margin-top:10px}
 #pick{width:100%}
 #txt .cue{display:inline-block;font-size:.55em;color:#fc3;border:1px solid #fc3;border-radius:8px;padding:0 8px;margin:4px 0}
+/* Orizzontale (YouTube): testo in colonna dal lato della fotocamera, comandi dall'altro lato */
+#turn{position:fixed;inset:0;display:none;place-items:center;text-align:center;padding:10vw;background:#000b;font-size:22px;font-weight:700}
+body.turn #turn{display:grid}
+body.turn #prompt,body.turn #meter{visibility:hidden}
+body.land #cam{object-fit:contain}
+body.land #prompt{top:0;bottom:0;height:auto;left:0;right:auto;width:calc(56vw + env(safe-area-inset-left));padding-left:env(safe-area-inset-left);background:linear-gradient(90deg,#000c 75%,#0000)}
+body.land #txt{padding:34vh 5vw 70vh 3vw}
+body.land #bar{left:auto;right:0;top:0;bottom:0;flex-direction:column-reverse;padding:14px calc(12px + env(safe-area-inset-right)) calc(14px + env(safe-area-inset-bottom)) 12px;background:linear-gradient(90deg,#0000,#000a)}
+body.land #time{top:12px;left:auto;right:calc(120px + env(safe-area-inset-right));transform:none}
+body.land #meter{top:25vh;height:50vh;right:calc(116px + env(safe-area-inset-right))}
+body.land.dx #prompt{left:auto;right:0;width:calc(56vw + env(safe-area-inset-right));padding:0 env(safe-area-inset-right) 0 0;background:linear-gradient(270deg,#000c 75%,#0000)}
+body.land.dx #txt{padding:34vh 3vw 70vh 5vw}
+body.land.dx #bar{right:auto;left:0;padding-left:calc(12px + env(safe-area-inset-left));padding-right:12px;background:linear-gradient(270deg,#0000,#000a)}
+body.land.dx #time{right:auto;left:calc(120px + env(safe-area-inset-left))}
+body.land.dx #meter{right:auto;left:calc(116px + env(safe-area-inset-left))}
+body.land #count{font-size:40vh}
+#partBox,#latoBox{display:none}
+#pick,#part,#fmt,#lato{width:100%}
 </style>
 </head>
 <body>
@@ -45,6 +63,7 @@ input[type=range]{width:100%}
 <div id="time">0:00</div>
 <div id="meter"><b></b></div>
 <div id="count"></div>
+<div id="turn">Gira il telefono in orizzontale.<br>Se lo schermo non gira, togli il blocco rotazione dal Centro di Controllo.</div>
 <div id="bar">
   <button id="bSet">Testo</button>
   <button id="rec" aria-label="Registra"><i></i></button>
@@ -55,8 +74,12 @@ input[type=range]{width:100%}
   <h2>Teleprompter</h2>
   <label for="pick">Script pronti</label>
   <select id="pick"><option value="">Caricamento…</option></select>
+  <div id="partBox"><label for="part">Parte da registrare</label><select id="part"></select></div>
+  <label for="fmt">Formato video</label>
+  <select id="fmt"><option value="v">Verticale 9:16 (reel)</option><option value="h">Orizzontale 16:9 (YouTube)</option></select>
+  <div id="latoBox"><label for="lato">Posizione del testo</label><select id="lato"><option value="auto">Vicino alla fotocamera (automatico)</option><option value="sx">A sinistra</option><option value="dx">A destra</option></select></div>
   <label for="script">Script (le barre / e // diventano a capo)</label>
-  <textarea id="script" placeholder="Incolla qui lo script del reel"></textarea>
+  <textarea id="script" placeholder="Incolla qui lo script"></textarea>
   <label for="speed">Velocità: <span id="vS"></span></label>
   <input id="speed" type="range" min="10" max="120" value="40">
   <label for="size">Grandezza testo: <span id="vZ"></span></label>
@@ -72,7 +95,7 @@ input[type=range]{width:100%}
     <button class="go" id="bGo">Vai alla registrazione</button>
   </div>
   <div id="msg"></div>
-  <p class="note">La voce si registra senza i filtri del telefono (niente cancellazione eco, riduzione rumore o volume automatico) e alla qualità più alta che il telefono permette. Il video esce sempre verticale 1080×1920. Regola «Volume voce» guardando la barra a destra mentre parli: deve arrivare sul giallo, mai sul rosso. Tocca il testo per mettere in pausa lo scorrimento; trascinalo per spostarlo.</p>
+  <p class="note">La voce si registra senza i filtri del telefono (niente cancellazione eco, riduzione rumore o volume automatico) e alla qualità più alta che il telefono permette. Il video esce verticale 1080×1920 per i reel e orizzontale 1920×1080 per YouTube: scegliendo uno script pronto il formato si imposta da solo. Regola «Volume voce» guardando la barra a destra mentre parli: deve arrivare sul giallo, mai sul rosso. Tocca il testo per mettere in pausa lo scorrimento; trascinalo per spostarlo.</p>
 </div>
 
 <div class="panel" id="out">
@@ -81,6 +104,7 @@ input[type=range]{width:100%}
   <div class="row">
     <button class="go" id="bSave">Salva / condividi</button>
     <button id="bAgain">Rifai</button>
+    <button id="bNext">Parte successiva</button>
   </div>
   <p class="note" id="info"></p>
 </div>
@@ -88,14 +112,22 @@ input[type=range]{width:100%}
 <script>
 {
 const $=id=>document.getElementById(id);
-const S={speed:40,size:34,flip:false,mic:'',facing:'user',gain:15};
+const S={speed:40,size:34,flip:false,mic:'',facing:'user',gain:15,fmt:'v',lato:'auto'};
 try{Object.assign(S,JSON.parse(localStorage.tpS||'{}'));$('script').value=localStorage.tpT||''}catch(e){}
-let stream,rec,chunks=[],blob,scrolling=false,y=0,last=0,t0=0,tick,actx,an,src,gn,dest,cv,cx,vtrack;
+let stream,rec,chunks=[],blob,scrolling=false,y=0,last=0,t0=0,tick,actx,an,src,gn,dest,cv,cx,vtrack,cur=null,saved=true,lock=null;
 
 const save=()=>{try{localStorage.tpS=JSON.stringify(S);localStorage.tpT=$('script').value}catch(e){}};
 const ui=()=>{$('speed').value=S.speed;$('size').value=S.size;$('vS').textContent=S.speed;$('vZ').textContent=S.size;$('gain').value=S.gain;$('vG').textContent='+'+S.gain+' dB';if(gn)gn.gain.value=Math.pow(10,S.gain/20);
   $('bFlip').textContent='Testo specchiato: '+(S.flip?'sì':'no');$('camSel').value=S.facing;
   $('txt').style.fontSize=S.size+'px';$('txt').classList.toggle('flip',S.flip);$('cam').classList.toggle('mir',S.facing==='user')};
+// Orizzontale: la fotocamera frontale dell'iPhone finisce su un lato corto, il testo va da quella parte per tenere lo sguardo in camera
+function layout(){
+  const h=S.fmt==='h',land=innerWidth>innerHeight,b=document.body.classList;
+  const a=typeof window.orientation==='number'?window.orientation:(screen.orientation?screen.orientation.angle:0);
+  b.toggle('land',h&&land);b.toggle('turn',h&&!land);
+  b.toggle('dx',S.lato==='dx'||(S.lato==='auto'&&(a===-90||a===270)));
+  $('fmt').value=S.fmt;$('lato').value=S.lato;$('latoBox').style.display=h?'block':'none';
+}
 const fmt=s=>Math.floor(s/60)+':'+String(Math.floor(s%60)).padStart(2,'0');
 
 async function start(){
@@ -128,22 +160,26 @@ function audioChain(){
   }
   src.connect(audioChain.sp);gn.gain.value=Math.pow(10,S.gain/20);
 }
-// Video: disegna la fotocamera su una tela verticale 1080x1920, così il file è sempre in verticale e inquadrato come l'anteprima
+// Video: disegna la fotocamera su una tela 1080x1920 (reel) o 1920x1080 (YouTube), così il file ha sempre il formato scelto
 function canvasFeed(){
-  if(cv)return;
-  cv=document.createElement('canvas');cv.width=1080;cv.height=1920;cx=cv.getContext('2d');
+  const W=S.fmt==='h'?1920:1080,H=S.fmt==='h'?1080:1920;
+  if(cv&&cv.width===W)return;
+  const first=!cv;
+  if(vtrack)vtrack.stop();
+  cv=document.createElement('canvas');cv.width=W;cv.height=H;cx=cv.getContext('2d');
+  vtrack=cv.captureStream(30).getVideoTracks()[0];
+  if(!first)return;
   const v=$('cam');
   const draw=()=>{
     const vw=v.videoWidth,vh=v.videoHeight;
     if(vw&&vh){
-      const rot=vw>vh&&innerHeight>innerWidth; // fotocamera orizzontale con telefono verticale: ruota
-      const w=rot?vh:vw,h=rot?vw:vh,k=Math.max(1080/w,1920/h);
-      cx.save();cx.translate(540,960);if(rot)cx.rotate(Math.PI/2);
+      const W=cv.width,H=cv.height,rot=H>W&&vw>vh&&innerHeight>innerWidth; // fotocamera orizzontale con telefono verticale: ruota
+      const w=rot?vh:vw,h=rot?vw:vh,k=Math.max(W/w,H/h);
+      cx.save();cx.translate(W/2,H/2);if(rot)cx.rotate(Math.PI/2);
       cx.drawImage(v,-vw*k/2,-vh*k/2,vw*k,vh*k);cx.restore();
     }
     requestAnimationFrame(draw)};
   draw();
-  vtrack=cv.captureStream(30).getVideoTracks()[0];
 }
 function setText(){
   const t=$('script').value.replace(/\s*\/\/\s*/g,'\n\n').replace(/\s*\/\s*/g,'\n').trim();
@@ -155,11 +191,16 @@ function loop(ts){if(scrolling){const dt=last?(ts-last)/1000:0;y+=S.speed*dt;pla
 requestAnimationFrame(loop);
 
 function pickType(){for(const t of['video/mp4;codecs=avc1,mp4a.40.2','video/mp4','video/webm;codecs=vp9,opus','video/webm'])if(window.MediaRecorder&&MediaRecorder.isTypeSupported(t))return t;return''}
+let busy=false;
 async function go(){
   if(rec&&rec.state==='recording'){rec.stop();return}
+  if(busy||document.body.classList.contains('turn'))return;
+  busy=true;
+  try{lock=navigator.wakeLock?await navigator.wakeLock.request('screen'):null}catch(e){lock=null} // schermo acceso durante le riprese lunghe
   $('count').style.display='grid';
   for(const n of[3,2,1]){$('count').textContent=n;await new Promise(r=>setTimeout(r,800))}
   $('count').style.display='none';
+  busy=false;
   chunks=[];const type=pickType();
   actx.resume&&actx.resume();
   const out=new MediaStream([vtrack,dest.stream.getAudioTracks()[0]]);
@@ -172,7 +213,9 @@ async function go(){
   scrolling=true;$('bPause').textContent='Pausa';
 }
 function done(){
-  clearInterval(tick);scrolling=false;$('rec').classList.remove('on');$('time').style.display='none';
+  clearInterval(tick);scrolling=false;saved=false;if(lock){lock.release().catch(()=>{});lock=null}
+  $('bNext').style.display=cur&&cur.n>=0&&cur.n<cur.x.parti.length-1?'':'none';
+$('rec').classList.remove('on');$('time').style.display='none';
   blob=new Blob(chunks,{type:rec.mimeType||'video/mp4'});
   $('play').src=URL.createObjectURL(blob);
   const a=stream.getAudioTracks()[0].getSettings();
@@ -182,10 +225,11 @@ function done(){
 async function share(){
   const ext=(blob.type.includes('webm')?'webm':'mp4');
   const d=new Date(),p=n=>String(n).padStart(2,'0');
-  const name=`Prompter-${d.getFullYear()}-${p(d.getMonth()+1)}-${p(d.getDate())}_${p(d.getHours())}-${p(d.getMinutes())}.${ext}`;
+  const pre=cur&&cur.x.parti?`YouTube-${cur.x.parola}-${cur.n>=0?'parte'+(cur.n+1):'intero'}`:'Prompter';
+  const name=`${pre}-${d.getFullYear()}-${p(d.getMonth()+1)}-${p(d.getDate())}_${p(d.getHours())}-${p(d.getMinutes())}.${ext}`;
   const file=new File([blob],name,{type:blob.type});
-  if(navigator.canShare&&navigator.canShare({files:[file]})){try{await navigator.share({files:[file]});return}catch(e){if(e.name==='AbortError')return}}
-  const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=name;document.body.appendChild(a);a.click();a.remove();
+  if(navigator.canShare&&navigator.canShare({files:[file]})){try{await navigator.share({files:[file]});saved=true;return}catch(e){if(e.name==='AbortError')return}}
+  const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=name;document.body.appendChild(a);a.click();a.remove();saved=true;
 }
 
 $('speed').oninput=e=>{S.speed=+e.target.value;ui();save()};
@@ -206,11 +250,34 @@ $('prompt').addEventListener('pointerdown',e=>{dragY=e.clientY;moved=false});
 $('prompt').addEventListener('pointermove',e=>{if(dragY==null)return;const d=dragY-e.clientY;if(Math.abs(d)>3){moved=true;y=Math.max(0,y+d);dragY=e.clientY;place()}});
 $('prompt').addEventListener('pointerup',()=>{if(!moved)scrolling=!scrolling,$('bPause').textContent=scrolling?'Pausa':'Riprendi';dragY=null});
 let lista=[];
-fetch('scripts.json?'+Date.now()).then(r=>r.json()).then(j=>{lista=j.script||[];
+// scripts.json = reel (verticali), youtube.json = video YouTube (orizzontali, divisi in parti)
+const leggi=f=>fetch(f+'?'+Date.now()).then(r=>{if(!r.ok)throw 0;return r.json()}).then(j=>j.script||[]).catch(()=>null);
+Promise.all([leggi('scripts.json'),leggi('youtube.json')]).then(([reel,yt])=>{
+  if(!reel&&!yt){$('pick').innerHTML='<option value="">Script pronti non disponibili: incolla il testo qui sotto</option>';return}
+  const pul=t=>String(t||'').replace(/</g,'');
   const gg=d=>new Date(d+'T12:00').toLocaleDateString('it-IT',{weekday:'short',day:'numeric',month:'short'});
-  $('pick').innerHTML='<option value="">'+(lista.length?'Scegli il reel da registrare…':'Nessuno script pronto')+'</option>'+lista.map((x,i)=>`<option value="${i}">${gg(x.data)} · ${x.titolo.replace(/</g,'')} (${x.parola.replace(/</g,'')})</option>`).join('');
-}).catch(()=>{$('pick').innerHTML='<option value="">Script pronti non disponibili: incolla il testo qui sotto</option>'});
-$('pick').onchange=e=>{const x=lista[+e.target.value];if(e.target.value!==''&&x){$('script').value=x.testo;save()}};
+  const gruppo=(nome,el)=>el&&el.length?`<optgroup label="${nome}">`+el.map(x=>`<option value="${lista.push(x)-1}">${x.data?gg(x.data)+' · ':''}${pul(x.titolo)}${x.parti?'':' ('+pul(x.parola)+')'}</option>`).join('')+'</optgroup>':'';
+  const voci=gruppo('YouTube · orizzontale',yt)+gruppo('Reel · verticale',reel);
+  $('pick').innerHTML='<option value="">'+(voci?'Scegli lo script da registrare…':'Nessuno script pronto')+'</option>'+voci;
+});
+function formato(f){S.fmt=f;if(stream)canvasFeed();layout();save()}
+function carica(n){cur.n=n;$('part').value=n;$('script').value=n<0?cur.x.parti.map(p=>p.testo).join('\n'):cur.x.parti[n].testo;save()}
+$('pick').onchange=e=>{
+  const x=e.target.value===''?null:lista[+e.target.value];
+  cur=x?{x,n:-1}:null;$('partBox').style.display=x&&x.parti?'block':'none';
+  if(!x)return;
+  if(x.parti){
+    $('part').innerHTML=x.parti.map((p,i)=>`<option value="${i}">${i+1} di ${x.parti.length} · ${p.nome.replace(/</g,'')}</option>`).join('')+'<option value="-1">Tutto il video di seguito</option>';
+    carica(0);
+  }else{$('script').value=x.testo;save()}
+  formato(x.formato==='orizzontale'?'h':'v');
+};
+$('part').onchange=e=>carica(+e.target.value);
+$('fmt').onchange=e=>formato(e.target.value);
+$('lato').onchange=e=>{S.lato=e.target.value;layout();save()};
+$('bNext').onclick=()=>{if(!saved&&!confirm('Non hai salvato questa ripresa. Passo lo stesso alla parte successiva?'))return;carica(cur.n+1);setText();$('out').classList.remove('show')};
+addEventListener('resize',layout);addEventListener('orientationchange',()=>setTimeout(layout,300));
+layout();
 ui();
 }
 </script>
